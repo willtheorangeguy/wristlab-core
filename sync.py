@@ -1,3 +1,4 @@
+from readmes import render
 from pathlib import Path
 from PIL import Image,ImageDraw
 import uuid,subprocess,os
@@ -58,23 +59,5 @@ for idx,spec in enumerate(apps):
   d.ellipse((116,158,140,182),'white')
  im.save(p/'logo.png')
  im.resize((54,54),Image.Resampling.LANCZOS).save(p/'resources/drawables/launcher.png')
- write('README.md',f'''# WristLab {label}
-![Logo](logo.png)
-
-Connect IQ watch app for the Garmin profiles listed in the release notes. Requires WristLab Gateway v2 with a token scoped to `{slug}`.
-
-Run `python scripts/ciq.py sideload --key path/to/key.der` with Connect IQ SDK 9.2 and Java installed. Copy build/{name}.prg to GARMIN/APPS and disconnect. Copy build/{name}-settings.json beside the launcher in scripts/sideload-settings. Run Configure {name}.cmd, then transfer {name}.SET to GARMIN/APPS/SETTINGS. Delete the local SET after transfer. Store builds use Connect IQ settings with the same gateway URL and token.
-
-Swipe up or down to scroll, tap a row to open it, swipe right to go back and tap the list footer to refresh. UP/DOWN, START, BACK and hold UP for refresh, favourites, charts and diagnostics. A timestamp indicates cached readings. Background updates are best effort.
-''')
- if (p/'preview.png').is_file():
-  with (p/'README.md').open('a') as desc:print('\n![v0.2 simulator preview](preview.png)',file=desc)
- with (p/'README.md').open('a') as desc:desc.write(f'''\n## Releases
-
-Download the Setup ZIP from [Releases](https://github.com/willtheorangeguy/{p.name}/releases/latest). Use COMPATIBILITY.md to select the folder for your watch. Copy only the PRG from that folder, keeping its short filename. A single shared build is placed at the ZIP root. The sample SET uses dummy credentials. Install the program and settings on separate USB connections.
-
-Publishing a GitHub release with a tag matching the manifest (for example v0.2.1) builds all manifest profiles, signs with a temporary development key and attaches the PRGs, sideload kits, example settings, IQ package and SHA-256 checksums. To recover a failed build, dispatch Build Connect IQ release with the same tag. Use a persistent private signing key locally for Store submissions.
-
-Maintainers can refresh the encrypted Actions profile chunks using `python scripts/profiles.py PATH_TO_CONNECTIQ willtheorangeguy/{p.name}` with GitHub CLI authenticated. Supply the directory containing the installed Devices folder from the SDK Manager. The workflow downloads the pinned Linux SDK independently. Keep scripts/devices.json aligned with the manifest. SHA-256 grouping is checked against the actual signed bytes on each build.
-''')
+ write('README.md',render(p,label))
  if not (p/'.git').exists():subprocess.run(['git','init','-q',str(p)],check=True)
