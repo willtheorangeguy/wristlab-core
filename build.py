@@ -1,25 +1,33 @@
+"""Build the same deduplicated sideload kits as GitHub Releases."""
+import concurrent.futures
+import os
 from pathlib import Path
-import subprocess,sys,os,zipfile,concurrent.futures
-os.chdir(Path(__file__).parent)
-def build(p):
-    for device in ('fr170m','fr170'):
-        subprocess.run([sys.executable,'scripts/ciq.py','sideload','--key',str(Path('dev.der').resolve())],cwd=p,env=dict(os.environ,CIQ_DEVICE=device),check=True)
-        prg=next(f for f in (p/'build').glob('WL*.prg') if '-' not in f.name)
-        desc=prg.with_name(prg.stem+'-settings.json')
-        folder=p/'scripts/sideload-settings'
-        (folder/desc.name).write_bytes(desc.read_bytes())
-        with zipfile.ZipFile(p/'build'/(prg.stem+'-'+device+'.zip'),'w') as z:
-            for f in [prg,p/'README.md',*folder.glob('*.java'),*folder.glob('*.cmd'),desc]:
-                z.write(f,f.name)
-with concurrent.futures.ThreadPoolExecutor(3) as pool:
-    list(pool.map(build,[p.parent for p in Path('..').glob('garmin-*/logo.png') if (p.parent/'source/core/App.mc').exists()]))
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
 
-for device in ('fr170','fr170m'):
-    archives=list(Path('..').glob('garmin-*/build/WL*-'+device+'.zip'))
-    assert len(archives)==8
-    with zipfile.ZipFile('build/WristLab-'+device+'.zip','w',8) as output:
-        for f in archives:
-            with zipfile.ZipFile(f) as z:
-                assert len(z.namelist())==5 and not z.testzip()
-                for n in z.namelist():
-                    output.writestr(f.stem+'/'+n,z.read(n))
+root = Path(__file__).resolve().parent
+apps = sorted(f.parents[2] for f in root.parent.glob("garmin-*/source/core/App.mc"))
+
+
+def build(app):
+    tag = "v" + ET.parse(app / "manifest.xml").getroot()[0].attrib["version"]
+    env = dict(os.environ)
+    env.setdefault("CONNECTIQ_KEY", str(root / "dev.der"))
+    subprocess.run([sys.executable, "scripts/release.py", tag], cwd=app, env=env, check=True)
+    kit, = (app / "build/release-assets").glob("*-Setup.zip")
+    return kit
+
+
+if __name__ == "__main__":
+    if len(apps) != 8:
+        raise SystemExit("Expected eight sibling WristLab repositories")
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        kits = list(pool.map(build, apps))
+    (root / "build").mkdir(exist_ok=True)
+    with zipfile.ZipFile(root / "build/WristLab-Setup.zip", "w", zipfile.ZIP_DEFLATED) as output:
+        for kit in kits:
+            with zipfile.ZipFile(kit) as source:
+                for entry in source.namelist():
+                    output.writestr(kit.stem + "/" + entry, source.read(entry))

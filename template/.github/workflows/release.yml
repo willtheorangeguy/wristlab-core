@@ -34,11 +34,34 @@ jobs:
           echo "CONNECTIQ_SDK=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
       - name: Install compiler profiles
         env:
-          PART1: ${{ secrets.CIQ_PROFILES_1 }}
-          PART2: ${{ secrets.CIQ_PROFILES_2 }}
+          COUNT: ${{ secrets.WATCH_DATA_COUNT }}
+          DATA1: ${{ secrets.WATCH_DATA_1 }}
+          DATA2: ${{ secrets.WATCH_DATA_2 }}
+          DATA3: ${{ secrets.WATCH_DATA_3 }}
+          DATA4: ${{ secrets.WATCH_DATA_4 }}
+          DATA5: ${{ secrets.WATCH_DATA_5 }}
+          DATA6: ${{ secrets.WATCH_DATA_6 }}
+          DATA7: ${{ secrets.WATCH_DATA_7 }}
+          DATA8: ${{ secrets.WATCH_DATA_8 }}
+          DATA9: ${{ secrets.WATCH_DATA_9 }}
+          DATA10: ${{ secrets.WATCH_DATA_10 }}
+          DATA11: ${{ secrets.WATCH_DATA_11 }}
+          DATA12: ${{ secrets.WATCH_DATA_12 }}
+          DATA13: ${{ secrets.WATCH_DATA_13 }}
+          DATA14: ${{ secrets.WATCH_DATA_14 }}
+          DATA15: ${{ secrets.WATCH_DATA_15 }}
+          DATA16: ${{ secrets.WATCH_DATA_16 }}
+          DATA17: ${{ secrets.WATCH_DATA_17 }}
+          DATA18: ${{ secrets.WATCH_DATA_18 }}
+          DATA19: ${{ secrets.WATCH_DATA_19 }}
+          DATA20: ${{ secrets.WATCH_DATA_20 }}
         run: |
+          [[ "$COUNT" =~ ^([1-9]|1[0-9]|20)$ ]]
           mkdir -p "$HOME/.Garmin/ConnectIQ"
-          printf %s "$PART1$PART2" | base64 -d | tar -xJ -C "$HOME/.Garmin/ConnectIQ"
+          for ((i=1; i<=COUNT; i++)); do
+            part="DATA$i"
+            printf %s "${!part}"
+          done | base64 -d | tar -xJ -C "$HOME/.Garmin/ConnectIQ"
       - name: Generate temporary development key
         run: |
           umask 077
@@ -66,4 +89,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber ./*
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber ./*.prg ./*.SET ./*.iq ./*.zip SHA256SUMS.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/original"
+          sed '/^## Watch compatibility/,$d' "$RUNNER_TEMP/original" > "$RUNNER_TEMP/notes"
+          echo >> "$RUNNER_TEMP/notes"
+          cat COMPATIBILITY.md >> "$RUNNER_TEMP/notes"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes"

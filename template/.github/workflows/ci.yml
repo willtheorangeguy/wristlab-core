@@ -7,3 +7,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: python -c "import pathlib,xml.etree.ElementTree as ET; [ET.parse(f) for f in pathlib.Path('.').rglob('*.xml')]"
       - run: python -m compileall scripts mock
+      - run: python scripts/test_release.py
