@@ -16,14 +16,16 @@ for idx,spec in enumerate(apps):
   if f.is_file():
    s=f.read_text().replace('TwoFAuth',name).replace('2FAuth','WristLab '+label)
    if f.name=='manifest.xml':
-    s=s.replace('656d81a845da4584b96f665316224ae8',uuid.uuid5(uuid.NAMESPACE_URL,'wristlab/'+slug).hex).replace(name+'App','LabApp').replace('</iq:products>','<iq:product id="fr170m"/></iq:products>').replace('0.2.0','0.1.0')
+    s=s.replace('656d81a845da4584b96f665316224ae8',uuid.uuid5(uuid.NAMESPACE_URL,'wristlab/'+slug).hex).replace(name+'App','LabApp').replace('</iq:products>','<iq:product id="fr170m"/></iq:products>').replace('0.2.0','0.2.0')
    if f.suffix=='.java':
     s=s.replace('return Serializer.serialize(properties);','''Console c = System.console();
         if(c != null) {
             int m = Integer.parseInt(c.readLine("Refresh minutes (0,5,15,30,60): "));
             if(!java.util.Set.of(0,5,15,30,60).contains(m)) throw new IllegalArgumentException("Invalid interval");
             properties.put("minutes", m);
-            properties.put("manage","yes".equalsIgnoreCase(c.readLine("Enable controls (yes/no): ")));
+            if(properties.containsKey("manage")) properties.put("manage","yes".equalsIgnoreCase(c.readLine("Enable controls (yes/no): ")));
+            if(properties.containsKey("online")) properties.put("online","yes".equalsIgnoreCase(c.readLine("Online aircraft lookup (yes/no): ")));
+            if(properties.containsKey("hide")) properties.put("hide","yes".equalsIgnoreCase(c.readLine("Hide stopped guests (yes/no): ")));
         }
         return Serializer.serialize(properties);''')
    write(str(f.relative_to(src)).replace('TwoFAuth',name),s)
@@ -31,11 +33,20 @@ for idx,spec in enumerate(apps):
  props=['baseUrl','token','instanceName','minutes']
  strings=dict(zip(props,['Gateway HTTPS URL (no trailing slash)','Access token','Instance name','Refresh minutes']))
  strings['manage']='Enable controls'
+ strings['online']='Look up aircraft type and registration'
+ strings['hide']='Hide stopped guests'
  strings['AppName']='WristLab '+label
  for m in [0,5,15,30,60]:strings['M'+str(m)]=str(m) if m else 'Off'
  write('resources/strings/strings.xml','<strings>'+''.join(f'<string id="{k}">{v}</string>' for k,v in strings.items())+'</strings>')
- write('resources/settings/properties.xml','<properties>'+''.join(f'<property id="{k}" type="string"></property>' for k in props[:3])+'<property id="minutes" type="number">15</property><property id="manage" type="boolean">false</property></properties>')
+ write('resources/settings/properties.xml','<properties>'+''.join(f'<property id="{k}" type="string"></property>' for k in props[:3])+'<property id="minutes" type="number">15</property><property id="manage" type="boolean">false</property><property id="online" type="boolean">false</property><property id="hide" type="boolean">false</property></properties>')
  write('resources/settings/settings.xml','<settings>'+''.join(f'<setting propertyKey="@Properties.{k}" title="@Strings.{k}"><settingConfig type="{t}"/></setting>' for k,t in zip(props,['alphaNumeric','password','alphaNumeric']))+'<setting propertyKey="@Properties.minutes" title="@Strings.minutes"><settingConfig type="list">'+''.join(f'<listEntry value="{m}">@Strings.M{m}</listEntry>' for m in [0,5,15,30,60])+'</settingConfig></setting><setting propertyKey="@Properties.manage" title="@Strings.manage"><settingConfig type="boolean"/></setting></settings>')
+ xml=p/'resources/settings/settings.xml'
+ pref={'proxmox':'hide','adsb':'online'}.get(slug)
+ if pref:
+  xml.write_text(xml.read_text().replace('</settings>',f'<setting propertyKey="@Properties.{pref}" title="@Strings.{pref}"><settingConfig type="boolean"/></setting></settings>'))
+ if slug not in ('proxmox','pbs'):
+  import re
+  xml.write_text(re.sub('<setting propertyKey="@Properties.manage".*?</setting>', '',xml.read_text()))
  im=Image.new('RGB',(256,256),'#080808')
  d=ImageDraw.Draw(im)
  d.arc((15,15,241,241),115,425,'#'+color,14)
@@ -50,12 +61,14 @@ for idx,spec in enumerate(apps):
  write('README.md',f'''# WristLab {label}
 ![Logo](logo.png)
 
-Connect IQ preview for Forerunner 170 and 170 Music. Requires WristLab Gateway with a token scoped to `{slug}`.
+Connect IQ preview for Forerunner 170 and 170 Music. Requires WristLab Gateway v2 with a token scoped to `{slug}`.
 
 Run `python scripts/ciq.py sideload --key path/to/key.der` with Connect IQ SDK 9.2 and Java installed. Copy build/{name}.prg to GARMIN/APPS and disconnect. Copy build/{name}-settings.json beside the launcher in scripts/sideload-settings. Run Configure {name}.cmd, then transfer {name}.SET to GARMIN/APPS/SETTINGS. Delete the local SET after transfer. Store builds use Connect IQ settings with the same gateway URL and token.
 
-Swipe up or down to scroll, tap a row to open it, swipe right to go back and tap the list footer to refresh. UP/DOWN, START, BACK and a long UP press also work. A timestamp indicates cached readings. Background updates are best effort.
+Swipe up or down to scroll, tap a row to open it, swipe right to go back and tap the list footer to refresh. UP/DOWN, START, BACK and hold UP for refresh, favourites, charts and diagnostics. A timestamp indicates cached readings. Background updates are best effort.
 ''')
- subprocess.run(['git','init','-q',str(p)],check=True)
+ if (p/'preview.png').is_file():
+  with (p/'README.md').open('a') as desc:print('\n![v0.2 simulator preview](preview.png)',file=desc)
+ if not (p/'.git').exists():subprocess.run(['git','init','-q',str(p)],check=True)
 
 

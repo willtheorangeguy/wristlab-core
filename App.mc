@@ -29,7 +29,7 @@ function fetch(path,cb){
  var url=Properties.getValue("baseUrl");
  var token=Properties.getValue("token");
  if(url.find("https://")!=0 || token.equals("")){return false;}
- Communications.makeWebRequest(url+"/v1/SLUG/"+path,null,{
+ Communications.makeWebRequest(url+(path.find("tasks/")==0?"/v2/":"/v2/SLUG/")+path,null,{
  :headers=>{"Authorization"=>"Bearer "+token},
  :responseType=>Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON},cb);
  return true;
@@ -52,6 +52,7 @@ class Sync extends System.ServiceDelegate {
  var flags=Graphics.TEXT_JUSTIFY_LEFT|Graphics.TEXT_JUSTIFY_VCENTER;
  dc.drawText(10,h*37/100,f,"LABEL",flags);
  dc.setColor(0xffffff,Graphics.COLOR_BLACK);
+ while(txt.length()>0 && dc.getTextWidthInPixels(txt,f)>dc.getWidth()-14){txt=txt.substring(0,txt.length()-1);}
  dc.drawText(10,h*68/100,f,txt,flags);
  }
 }
@@ -61,32 +62,47 @@ class Sync extends System.ServiceDelegate {
 }
 class Dashboard extends WatchUi.View {
  var pos=0, detail=false, msg="", busy=false;
- var data=null, parent=null, group="", heading="", saved=0, nextGroup="", nextHeading="", reverse=false;
+ var stack=[], focus="", chart=null, diag=false,lastCode=0;
+ var data=null, group="", heading="", nextGroup="", nextHeading="", reverse=false;
  function initialize(){
  View.initialize();Application.getApp().schedule();
  data=Storage.getValue("data");refresh();
  }
- function refresh(){page(data==null?0:data["offset"],group,heading,false);}
+ function refresh(){
+ if(!busy && data!=null && data["rows"].size()>pos){focus=data["rows"][pos]["id"];if(focus==null){focus="";}}
+ page(data==null?0:data["offset"],group,heading,false);}
  function page(offset,g,label,backward){
  if(busy){return;}
  nextGroup=g;nextHeading=label;reverse=backward;
- busy=fetch("summary?browse_mode=1&offset="+offset+"&group="+g,method(:done));
+ var path="summary?offset="+offset+"&group="+g+"&focus="+focus;
+ if(Properties.getValue("hide")){path+="&hide=1";}
+ if(Properties.getValue("online")){path+="&online=1";}
+ var sort=Storage.getValue("sort");
+ if(sort!=null){path+="&sort="+sort;}
+ if(g.equals("pins")){
+ var pins=Storage.getValue("pins");path+="&pins=";
+ if(pins!=null){for(var i=0;i<pins.size();i++){path+=pins[i]+",";}}
+ }
+ busy=fetch(path,method(:done));
  msg=busy?"Syncing":"Set URL and token";
  WatchUi.requestUpdate();
  }
  function done(code,d){
- busy=false;
+ busy=false;lastCode=code;
  if(code==200 && d instanceof Toybox.Lang.Dictionary && d["rows"] instanceof Toybox.Lang.Array && d["time"]!=null && d["title"]!=null){
- if(!nextGroup.equals(group)){parent=data;saved=pos;}
+ if(!nextGroup.equals(group)){stack.add([data,pos,group,heading]);}
  group=nextGroup;heading=nextHeading;
  if(group.equals("") && d["offset"]==0){Storage.setValue("data",d);}
  data=d;pos=reverse && d["rows"].size()>0?d["rows"].size()-1:0;
- detail=false;msg="";
+ if(!focus.equals("")){
+ for(var i=0;i<d["rows"].size();i++){if(focus.equals(d["rows"][i]["id"])){pos=i;}}
+ }
+ detail=false;msg="";chart=null;
  }else{msg=code==401?"Check token":"Offline "+code;}
- WatchUi.requestUpdate();
+ focus="";WatchUi.requestUpdate();
  }
  function move(delta){
- if(data==null || busy){return;}
+ if(data==null || busy || diag){return;}chart=null;
  var n=data["rows"].size(),off=data["offset"];
  if(pos+delta<0){
  if(off>0){page(off-10,group,heading,true);}
@@ -102,7 +118,7 @@ class Dashboard extends WatchUi.View {
  }
  function choose(){
  if(busy){return;}
- if(detail){detail=false;}
+ if(diag){diag=false;}else if(chart!=null){chart=null;}else if(detail){detail=false;}
  else if(data==null || data["rows"].size()==0){refresh();return;}
  else{
  var r=data["rows"][pos];
@@ -113,11 +129,34 @@ class Dashboard extends WatchUi.View {
  }
  function back(){
  if(busy){return true;}
- if(detail){detail=false;}
- else if(parent!=null){data=parent;parent=null;pos=saved;group="";heading="";msg="";}
+ if(diag){diag=false;}else if(chart!=null){chart=null;}else if(detail){detail=false;}
+ else if(stack.size()>0){var rec=stack[stack.size()-1];stack=stack.slice(0,stack.size()-1);data=rec[0];pos=rec[1];group=rec[2];heading=rec[3];msg="";}
  else{return false;}
  WatchUi.requestUpdate();return true;
  }
+ function selected(){return data!=null && data["rows"].size()>pos?data["rows"][pos]:null;}
+ function history(hours){
+ busy=fetch("history?id="+selected()["id"]+"&hours="+hours,method(:onChart));
+ msg="Loading";WatchUi.requestUpdate();
+ }
+ function onChart(code,d){
+ busy=false;lastCode=code;
+ if(code==200 && d!=null){chart=d;detail=true;msg="";}else{msg="No history";}
+ WatchUi.requestUpdate();
+ }
+ function togglePin(){
+ var pins=Storage.getValue("pins");if(pins==null){pins=[];}
+ var id=selected()["id"],next=[],found=false;
+ for(var i=0;i<pins.size();i++){if(pins[i].equals(id)){found=true;}else{next.add(pins[i]);}}
+ if(!found && next.size()<20){next.add(id);}
+ Storage.setValue("pins",next);
+ msg=found?"Unpinned":(pins.size()>=20?"20 pins max":"Pinned");WatchUi.requestUpdate();
+ }
+ function task(){
+ var id=Storage.getValue("task");
+ busy=fetch("tasks/"+id,method(:taskDone));
+ }
+ function taskDone(code,d){busy=false;msg=code==200?d["status"]:"Check gateway";WatchUi.requestUpdate();}
  function fit(dc,s,font,width){
  if(dc.getTextWidthInPixels(s,font)<=width){return s;}
  while(s.length()>0 && dc.getTextWidthInPixels(s+"...",font)>width){s=s.substring(0,s.length()-1);}
@@ -137,6 +176,12 @@ class Dashboard extends WatchUi.View {
  dc.setPenWidth(5);
  dc.drawArc(x,h/2,x-9,Graphics.ARC_COUNTER_CLOCKWISE,67,113);
  dc.setPenWidth(1);
+ if(diag){
+ line(dc,23,"Connection",0xCOLOR,tiny);
+ line(dc,41,"Last code "+lastCode,0xffffff,tiny);
+ line(dc,55,d==null?"No cached data":age(d)+" since sync",0xffffff,tiny);
+ line(dc,69,msg.equals("")?"Ready":msg,0xaaaaaa,tiny);return;
+ }
  line(dc,15,"LABEL",0xCOLOR,tiny);
  if(d==null){
  dc.setColor(0x162332,Graphics.COLOR_TRANSPARENT);
@@ -150,7 +195,13 @@ class Dashboard extends WatchUi.View {
  if(pos>=rows.size()){pos=0;detail=false;}
  if(!detail){
  var title=heading.equals("")?d["title"]:heading;
- if("SLUG".equals("prometheus") && rows.size()>0){title="Scrape success";}
+ if(heading.equals("") && "SLUG".equals("prometheus")){title="Scrape health";}
+ if(heading.equals("Jobs") && "SLUG".equals("prometheus")){title="Scrape success";}
+ if(d["total"]>3){
+ var angle=47-((pos+d["offset"])*94/d["total"]);
+ dc.setColor(0xCOLOR,Graphics.COLOR_TRANSPARENT);dc.setPenWidth(4);
+ dc.drawArc(x,h/2,x-4,Graphics.ARC_COUNTER_CLOCKWISE,angle-6,angle+3);dc.setPenWidth(1);
+ }
  line(dc,29,title,0xffffff,Graphics.FONT_SMALL);
  if(rows.size()==0){line(dc,55,"No entries",0xabb6c6,tiny);}
  var first=start();
@@ -160,7 +211,11 @@ class Dashboard extends WatchUi.View {
  dc.setColor(first+i==pos?0x294057:0x151c27,Graphics.COLOR_TRANSPARENT);
  dc.fillRoundedRectangle(margin,y-h*55/1000,w-2*margin,h*11/100,16);
  dc.setColor(r["bad"]?0xff726a:0xCOLOR,Graphics.COLOR_TRANSPARENT);
- dc.fillCircle(margin+14,y,4);
+ if(r["bad"]){
+ dc.setPenWidth(3);dc.drawLine(margin+10,y-4,margin+18,y+4);dc.drawLine(margin+10,y+4,margin+18,y-4);dc.setPenWidth(1);
+ }else if(r["name"].find("VM ")==0){dc.drawRectangle(margin+9,y-4,10,8);dc.drawLine(margin+12,y+6,margin+16,y+6);}
+ else if(r["name"].find("CT ")==0){dc.drawRectangle(margin+10,y-5,9,10);dc.drawLine(margin+10,y,margin+18,y);}
+ else{dc.fillCircle(margin+14,y,4);}
  var reading=r["value"];
  if("SLUG".equals("pbs") && r["note"]!=null && reading.find(" h")!=null){
  var hours=reading.substring(0,reading.length()-2).toFloat();
@@ -173,6 +228,17 @@ class Dashboard extends WatchUi.View {
  }
  }else{
  var item=rows[pos];
+ if(chart!=null){
+ line(dc,28,chart["info"],0xCOLOR,tiny);
+ line(dc,38,chart["value"],0xffffff,tiny);
+ var a=chart["points"];
+ dc.setColor(0xCOLOR,Graphics.COLOR_TRANSPARENT);dc.setPenWidth(3);
+ for(var t=1;t<a.size();t++){
+ if(a[t-1]!=null && a[t]!=null){
+ dc.drawLine(w/6+(t-1)*w*2/120,h*65/100-a[t-1]*h/500,w/6+t*w*2/120,h*65/100-a[t]*h/500);
+ }}
+ dc.setPenWidth(1);line(dc,74,chart["note"],0xffffff,tiny);return;
+ }
  var name=item["name"];
  var split=name.length();
  while(split>1 && dc.getTextWidthInPixels(name.substring(0,split),tiny)>w*72/100){split--;}
@@ -188,7 +254,8 @@ class Dashboard extends WatchUi.View {
  }
  }
  }
- line(dc,85,msg.equals("")?((pos+d["offset"]+(rows.size()==0?0:1))+"/"+d["total"]+"  "+age(d)):msg,0xaaaaaa,Graphics.FONT_XTINY);
+ var elapsed=(Time.now().value()-d["time"])/60;
+ line(dc,85,msg.equals("")?((pos+d["offset"]+(rows.size()==0?0:1))+"/"+d["total"]+"  "+age(d)):msg,elapsed>60?0xff726a:(elapsed>20?0xffb74d:0x73dba7),Graphics.FONT_XTINY);
  }
 }
 class Controls extends WatchUi.BehaviorDelegate {
@@ -207,7 +274,7 @@ class Controls extends WatchUi.BehaviorDelegate {
  }
  function onTap(e){
  if(v.busy){return true;}
- if(v.detail || v.data==null){v.choose();return true;}
+ if(v.diag || v.detail || v.data==null){v.choose();return true;}
  var y=e.getCoordinates()[1]*100/System.getDeviceSettings().screenHeight;
  if(y>=38 && y<77){
  var k=v.start()+(y-38)/13;
@@ -216,17 +283,27 @@ class Controls extends WatchUi.BehaviorDelegate {
  return true;
  }
  function onMenu(){
- if(v.detail && Properties.getValue("manage") && !v.busy && v.data["rows"][v.pos]["parent"]==null){
- var ops=[];
- if("SLUG".equals("proxmox")){ops=["start","shutdown","reboot"];}
- if("SLUG".equals("home-assistant")){ops=["turn_on","turn_off"];}
- if(ops.size()>0){
- var menu=new WatchUi.Menu2({:title=>"Actions"});
- for(var i=0;i<ops.size();i++){menu.addItem(new WatchUi.MenuItem(ops[i],null,ops[i],null));}
- WatchUi.pushView(menu,new ActionMenu(v),WatchUi.SLIDE_UP);return true;
+ if(v.busy){return true;}
+ var menu=new WatchUi.Menu2({:title=>"WristLab"});
+ var r=v.selected();
+ menu.addItem(new WatchUi.MenuItem("Refresh",null,"refresh",null));
+ if(r!=null && r["chart"]==true){
+ menu.addItem(new WatchUi.MenuItem("Graph 1 hour",null,"1",null));
+ menu.addItem(new WatchUi.MenuItem("Graph 24 hours",null,"24",null));
+ menu.addItem(new WatchUi.MenuItem("Graph 7 days",null,"168",null));
  }
+ if(r!=null && r["ops"]!=null && Properties.getValue("manage")){
+ var ops=r["ops"];for(var i=0;i<ops.size();i++){menu.addItem(new WatchUi.MenuItem(ops[i],null,ops[i],null));}
  }
- v.refresh();return true;}
+ if(Storage.getValue("task")!=null){menu.addItem(new WatchUi.MenuItem("Task status",null,"task",null));}
+ if(r!=null){menu.addItem(new WatchUi.MenuItem("Pin / unpin",null,"pin",null));}
+ if(v.group.equals("")){menu.addItem(new WatchUi.MenuItem("Favourites",null,"pins",null));}
+ if("SLUG".equals("proxmox")){
+ menu.addItem(new WatchUi.MenuItem("Sort by CPU",null,"cpu",null));
+ menu.addItem(new WatchUi.MenuItem("Sort by RAM",null,"ram",null));
+ menu.addItem(new WatchUi.MenuItem("Sort by name",null,"name",null));menu.addItem(new WatchUi.MenuItem("Sort by status",null,"status",null));}
+ menu.addItem(new WatchUi.MenuItem("Connection",null,"diag",null));
+ WatchUi.pushView(menu,new ActionMenu(v),WatchUi.SLIDE_UP);return true;}
  function onBack(){return v.back();}
 }
 
@@ -236,8 +313,15 @@ class ActionMenu extends WatchUi.Menu2InputDelegate {
  function onSelect(item){
  WatchUi.popView(WatchUi.SLIDE_DOWN);
  var op=item.getId();
- var r=view.data["rows"][view.pos];
- WatchUi.pushView(new WatchUi.Confirmation(op+" "+r["id"]+"?"),new ConfirmAction(view,r["id"],op),WatchUi.SLIDE_UP);
+ if(op.equals("refresh")){view.refresh();return;}
+ if(op.equals("task")){view.task();return;}
+ if(op.equals("pin")){view.togglePin();return;}
+ if(op.equals("pins")){view.page(0,"pins","Favourites",false);return;}
+ if(op.equals("diag")){view.diag=true;WatchUi.requestUpdate();return;}
+ if(op.equals("1") || op.equals("24") || op.equals("168")){view.history(op);return;}
+ if(op.equals("cpu") || op.equals("ram") || op.equals("name") || op.equals("status")){Storage.setValue("sort",op);view.refresh();return;}
+ var r=view.selected();
+ WatchUi.pushView(new WatchUi.Confirmation(op+" "+r["name"]+" "+r["info"]+" "+r["note"]+"?"),new ConfirmAction(view,r["id"],op),WatchUi.SLIDE_UP);
  }
 }
 class ConfirmAction extends WatchUi.ConfirmationDelegate {
@@ -246,10 +330,10 @@ class ConfirmAction extends WatchUi.ConfirmationDelegate {
  function onResponse(response){
  if(response==WatchUi.CONFIRM_YES){
  view.msg="Sending";view.busy=true;
- Communications.makeWebRequest(Properties.getValue("baseUrl")+"/v1/SLUG/actions",{"id"=>id,"op"=>op,"nonce"=>id+Time.now().value().toString()},
+ Communications.makeWebRequest(Properties.getValue("baseUrl")+"/v2/SLUG/actions",{"id"=>id,"op"=>op,"nonce"=>id+Time.now().value().toString()},
  {:method=>Communications.HTTP_REQUEST_METHOD_POST,:headers=>{"Authorization"=>"Bearer "+Properties.getValue("token"),"Content-Type"=>Communications.REQUEST_CONTENT_TYPE_JSON},:responseType=>Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON},method(:result));
  }
  return true;
  }
- function result(code,d){view.busy=false;view.msg=code==200?d["status"]:"Check server "+code;WatchUi.requestUpdate();}
+ function result(code,d){view.busy=false;if(code==200){Storage.setValue("task",d["task"]);}view.msg=code==200?d["status"]:"Check server "+code;WatchUi.requestUpdate();}
 }

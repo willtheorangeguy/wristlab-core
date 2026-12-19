@@ -39,3 +39,20 @@ function backToHost(logger){
  return v.back() && v.pos==2 && v.data==original && v.group.equals("");
 }
 
+(:test)
+function nestedReturn(logger){
+ var v=new TestList();
+ v.pos=1;
+ v.nextGroup="hosts";v.nextHeading="Hosts";
+ v.done(200,{"offset"=>0,"total"=>1,"rows"=>[{"name"=>"Node"}],"title"=>"1 item","time"=>1});
+ v.nextGroup="node";v.nextHeading="Guest";
+ v.done(200,{"offset"=>0,"total"=>1,"rows"=>[{"name"=>"Guest"}],"title"=>"1 item","time"=>1});
+ return v.back() && v.group.equals("hosts") && v.back() && v.pos==1;
+}
+(:test)
+function preserveSelection(logger){
+ var v=new TestList();
+ v.group="hosts";v.nextGroup="hosts";v.focus="keep";
+ v.done(200,{"offset"=>0,"total"=>2,"rows"=>[{"id"=>"first"},{"id"=>"keep"}],"title"=>"2 items","time"=>1});
+ return v.pos==1 && v.stack.size()==0;
+}
