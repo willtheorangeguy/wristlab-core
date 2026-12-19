@@ -1,0 +1,61 @@
+from pathlib import Path
+from PIL import Image,ImageDraw
+import uuid,subprocess,os
+os.chdir(Path(__file__).parent)
+src=Path('template')
+apps=['proxmox Proxmox FF8A30','uptime-kuma Kuma 51D88A','prometheus Prometheus FF6253','home-assistant Home 44B9F0','unifi UniFi 568CFF','pbs Backup AE85FF','ollama Ollama D6DCE5','adsb ADSB FFD05A']
+for idx,spec in enumerate(apps):
+ slug,label,color=spec.split()
+ name='WL'+label
+ p=Path('../garmin-'+slug)
+ def write(f,s):
+  out=p/f
+  out.parent.mkdir(exist_ok=True,parents=True)
+  out.write_text(s,encoding='utf8')
+ for f in src.rglob('*'):
+  if f.is_file():
+   s=f.read_text().replace('TwoFAuth',name).replace('2FAuth','WristLab '+label)
+   if f.name=='manifest.xml':
+    s=s.replace('656d81a845da4584b96f665316224ae8',uuid.uuid5(uuid.NAMESPACE_URL,'wristlab/'+slug).hex).replace(name+'App','LabApp').replace('</iq:products>','<iq:product id="fr170m"/></iq:products>').replace('0.2.0','0.1.0')
+   if f.suffix=='.java':
+    s=s.replace('return Serializer.serialize(properties);','''Console c = System.console();
+        if(c != null) {
+            int m = Integer.parseInt(c.readLine("Refresh minutes (0,5,15,30,60): "));
+            if(!java.util.Set.of(0,5,15,30,60).contains(m)) throw new IllegalArgumentException("Invalid interval");
+            properties.put("minutes", m);
+            properties.put("manage","yes".equalsIgnoreCase(c.readLine("Enable controls (yes/no): ")));
+        }
+        return Serializer.serialize(properties);''')
+   write(str(f.relative_to(src)).replace('TwoFAuth',name),s)
+ write('source/core/App.mc',Path('App.mc').read_text().replace('LABEL',label).replace('SLUG',slug).replace('0xCOLOR','0x'+color))
+ props=['baseUrl','token','instanceName','minutes']
+ strings=dict(zip(props,['Gateway HTTPS URL (no trailing slash)','Access token','Instance name','Refresh minutes']))
+ strings['manage']='Enable controls'
+ strings['AppName']='WristLab '+label
+ for m in [0,5,15,30,60]:strings['M'+str(m)]=str(m) if m else 'Off'
+ write('resources/strings/strings.xml','<strings>'+''.join(f'<string id="{k}">{v}</string>' for k,v in strings.items())+'</strings>')
+ write('resources/settings/properties.xml','<properties>'+''.join(f'<property id="{k}" type="string"></property>' for k in props[:3])+'<property id="minutes" type="number">15</property><property id="manage" type="boolean">false</property></properties>')
+ write('resources/settings/settings.xml','<settings>'+''.join(f'<setting propertyKey="@Properties.{k}" title="@Strings.{k}"><settingConfig type="{t}"/></setting>' for k,t in zip(props,['alphaNumeric','password','alphaNumeric']))+'<setting propertyKey="@Properties.minutes" title="@Strings.minutes"><settingConfig type="list">'+''.join(f'<listEntry value="{m}">@Strings.M{m}</listEntry>' for m in [0,5,15,30,60])+'</settingConfig></setting><setting propertyKey="@Properties.manage" title="@Strings.manage"><settingConfig type="boolean"/></setting></settings>')
+ im=Image.new('RGB',(256,256),'#080808')
+ d=ImageDraw.Draw(im)
+ d.arc((15,15,241,241),115,425,'#'+color,14)
+ d.ellipse((116,218,140,242),'white')
+ path=[[(66,78),(190,78),(190,120),(66,120),(66,174),(190,174),(190,120)],[(43,128),(93,128),(114,70),(143,179),(164,128),(210,128)],[(60,170),(104,110),(140,141),(193,70)],[(54,125),(128,60),(202,125),(183,125),(183,182),(74,182),(74,125),(54,125)],[(62,108),(95,87),(162,87),(194,108)],[(64,91),(192,91),(192,174),(64,174),(64,91),(64,120),(192,120)],[(128,54),(193,166),(63,166),(128,54),(128,128),(193,166),(63,166),(128,128)],[(60,144),(128,99),(128,54),(128,99),(196,144),(128,122),(128,181),(100,191),(155,191)]][idx]
+ d.line(path,'#'+color,16,joint='curve')
+ if idx==4:
+  d.arc((80,119,176,195),210,330,'#'+color,16)
+  d.ellipse((116,158,140,182),'white')
+ im.save(p/'logo.png')
+ im.resize((54,54),Image.Resampling.LANCZOS).save(p/'resources/drawables/launcher.png')
+ write('README.md',f'''# WristLab {label}
+![Logo](logo.png)
+
+Connect IQ preview for Forerunner 170 and 170 Music. Requires WristLab Gateway with a token scoped to `{slug}`.
+
+Run `python scripts/ciq.py sideload --key path/to/key.der` with Connect IQ SDK 9.2 and Java installed. Copy build/{name}.prg to GARMIN/APPS and disconnect. Copy build/{name}-settings.json beside the launcher in scripts/sideload-settings. Run Configure {name}.cmd, then transfer {name}.SET to GARMIN/APPS/SETTINGS. Delete the local SET after transfer. Store builds use Connect IQ settings with the same gateway URL and token.
+
+Swipe up or down to scroll, tap a row to open it, swipe right to go back and tap the list footer to refresh. UP/DOWN, START, BACK and a long UP press also work. A timestamp indicates cached readings. Background updates are best effort.
+''')
+ subprocess.run(['git','init','-q',str(p)],check=True)
+
+
